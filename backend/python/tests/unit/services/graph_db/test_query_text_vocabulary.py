@@ -108,6 +108,14 @@ GROWING = {
     "a_local_override_wrapper_shadows_typings": 'from typing import override\n\ndef override(fn):\n    def wrapper(skipped, label):\n        return fn(label)\n    return wrapper\n\n@override\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
     "an_underscore_cls_receiver": 'class C:\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, user_id):\n    obj.f("Record")\n    return _cls.f(obj, user_id)\n',
     "a_cls_attribute_receiver": 'class C:\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, box, user_id):\n    obj.f("Record")\n    return box._cls.f(obj, user_id)\n',
+    "a_function_with_kwargs_keeps_every_call": 'def f(label, **kwargs):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    f("Record")\n    return f(user_id, label="ignored")\n',
+    "a_functools_cache_function_keeps_every_call": 'import functools\n\n@functools.cache\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
+    "an_annotated_rebind": 'def deco(fn):\n    def wrapper(skipped, label):\n        return fn(label)\n    return wrapper\n\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\nzz_probe: object = deco(zz_probe)\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
+    "a_rebind_through_a_name": 'def deco(fn):\n    def wrapper(skipped, label):\n        return fn(label)\n    return wrapper\n\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\nwrapped = deco(zz_probe)\nzz_probe = wrapped\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
+    "a_class_alias_of_an_alias": 'class C:\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, user_id):\n    klass = C\n    other = klass\n    obj.f("Record")\n    return other.f(obj, user_id)\n',
+    "an_import_that_is_rebound": 'from typing import override\noverride = lambda fn: fn\n\n@override\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
+    "an_import_in_a_function_only": 'def unused():\n    from typing import override\n\ndef override(fn):\n    def wrapper(skipped, label):\n        return fn(label)\n    return wrapper\n\n@override\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
+    "a_default_in_the_function_around": 'LABEL = "Record"\n\ndef outer(user_id):\n    LABEL = user_id\n    def f(label=LABEL, /, **kwargs):\n        return f"MATCH (n:{label}) RETURN n"\n    return f()\n',
     "a_caller_passes_a_value": 'def f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    return f(user_id)\n',
     "one_caller_in_two_is_a_value": 'def f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(x):\n    f("Record")\n    return f(x)\n',
     "match_capture": 'def f(depth, extra):\n    depth = clamp_hops(depth)\n    match extra:\n        case depth:\n            pass\n    return f"MATCH (a)-[*1..{depth}]->(b) RETURN b"\n',
@@ -149,8 +157,6 @@ CLOSED = {
     "a_same_named_method_of_another_class_is_no_call": 'def f(key, label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g():\n    return f("k", "Record")\n\nclass Other:\n    def h(self, x):\n        return x.f("k")\n',
     "an_explicit_receiver_call_passes_a_constant": 'class C:\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj):\n    obj.f("Record")\n    return C.f(obj, "App")\n',
     "a_static_method_of_another_class_with_a_clashing_keyword_is_no_call": 'class C:\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\nclass Other:\n    @staticmethod\n    def f(key, value, **kwargs):\n        return key\n\ndef g(obj, user_id):\n    obj.f("Record")\n    return Other.f("k", user_id, label="Record")\n',
-    "a_functools_cache_keeps_the_signature": 'import functools\n\n@functools.cache\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\nclass Other:\n    def h(self, x):\n        return x.f("k", 1)\n\ndef g():\n    return f("Record")\n',
-    "a_keyword_that_repeats_a_positional_or_keyword_parameter_is_no_call": 'def f(label, **kwargs):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    f("Record")\n    return f(user_id, label="ignored")\n',
     "pragma_with_a_reason": 'def f(user_id):\n    # vocabulary: closed (the caller passes a label from the schema table)\n    return f"MATCH (n:{user_id}) RETURN n"\n',
     "a_closure_reads_its_enclosing_function": 'def f():\n    label = "Record"\n    def inner():\n        return f"MATCH (n:{label}) RETURN n"\n    return inner()\n',
     "clamped_path": 'def f(d):\n    d = clamp_hops(d)\n    return f"MATCH (a)-[*1..{d}]->(b) RETURN b"\n',
@@ -313,6 +319,25 @@ def test_a_default_is_judged_in_the_file_that_defines_the_function(tmp_path: Pat
         query_vocabulary.LISTING = tmp_path / "none.json"
         (tmp_path / "none.json").write_text("{}")
         assert query_vocabulary.violations()
+    finally:
+        query_vocabulary.FILES, query_vocabulary.ROOT, query_vocabulary.LISTING, query_vocabulary.WHOLE_APP = saved
+        query_vocabulary.reset()
+
+
+def test_a_functions_decorators_are_read_in_its_own_file(tmp_path: Path) -> None:
+    """Two functions with one name and one line number in two files: the one in ``b.py`` rebinds ``override``, so its calls all count."""
+    (tmp_path / "a.py").write_text('from typing import override\n\n@override\ndef zz_probe(label):\n    return f"MATCH (n:{label}) RETURN n"\n')
+    (tmp_path / "b.py").write_text(
+        'def deco(fn):\n    return fn\n\noverride = deco\n\n@override\ndef zz_probe(label):\n    return f"MATCH (n:{label}) RETURN n"\n\n'
+        'def zz_other(user_id):\n    zz_probe("Record")\n    return zz_probe("Record", user_id)\n')
+    saved = (query_vocabulary.FILES, query_vocabulary.ROOT, query_vocabulary.LISTING, query_vocabulary.WHOLE_APP)
+    query_vocabulary.reset()
+    try:
+        query_vocabulary.FILES, query_vocabulary.ROOT = ["a.py", "b.py"], tmp_path
+        query_vocabulary.WHOLE_APP = False
+        query_vocabulary.LISTING = tmp_path / "none.json"
+        (tmp_path / "none.json").write_text("{}")
+        assert any(v.startswith("b.py") for v in query_vocabulary.violations())
     finally:
         query_vocabulary.FILES, query_vocabulary.ROOT, query_vocabulary.LISTING, query_vocabulary.WHOLE_APP = saved
         query_vocabulary.reset()
