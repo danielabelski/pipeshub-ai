@@ -39,18 +39,19 @@ class Store:
         mapped = with_org_ids(world, self.org_ids)
         await seed_into(self.provider, mapped, org_scope=self.org_ctx)
         await cases.write_names(self.provider, mapped, org_scope=self.org_ctx)
-        await self.analyze()
 
     async def analyze(self) -> None:
-        """A served database has statistics, and a bulk load leaves the planner without them, which plans the person's edge join as a
-        nested loop over every record. This ran as the store's role before, which may not analyse: ``permission denied to analyze``, a
-        warning, nothing done. Run as the admin, once the whole world is in, and only on the partitions that hold this store's orgs, so
-        the statistics of the rest of the shared database are as the other tests left them."""
+        """Statistics for the bench's world, called once it is all loaded (``_load_in_chunks``) and by no other test: a served database has
+        them, and a bulk load leaves the planner without, which plans the person's edge join as a nested loop over every record. This ran as the
+        store's role before, which may not analyse: ``permission denied to analyze``, a warning, nothing done, so no other test of the shared
+        database had its statistics changed by it. Run as the admin, then, and only on the partitions that hold this store's orgs (one of
+        the nodes and one of the edges for each)."""
         admin = await asyncpg.connect(os.environ["PG_ADMIN_URL"])
         try:
             orgs = list(self.org_ids.values())
             for table in ("graph.nodes", "graph.edges"):
                 leaves = [r[0] for r in await admin.fetch(f"SELECT DISTINCT tableoid::regclass::text FROM {table} WHERE org_id = ANY($1)", orgs)]
+                assert len(leaves) <= len(orgs), f"{table}: {len(leaves)} partitions hold {len(orgs)} orgs"  # an org lives in one partition
                 for leaf in leaves:
                     await admin.execute(f"ANALYZE {leaf}")
         finally:

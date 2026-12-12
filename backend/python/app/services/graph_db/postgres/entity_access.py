@@ -154,7 +154,7 @@ _PERSON_READ_SQL = """/* pipeshub:graph.get_entity_candidate_records_person_any 
 def _person_edges(*, record_side: str, person_side: str, person_coll: str, ids: str, types: str) -> str:
     """The edges of a person (``person_coll`` is a literal) to records, with the record on ``record_side`` ("from" or "to"): the edges of
     the person ids by the edge index, kept when the person is one of ``persons`` (read once, below)."""
-    return f"""SELECT e.{record_side}_id AS id FROM graph.edges e
+    return f"""SELECT e.{record_side}_id AS id, e.{record_side}_coll AS coll FROM graph.edges e
                     WHERE e.org_id = $1 AND e.coll = 'entityRelations' AND e.{record_side}_coll = 'records' AND e.{person_side}_coll = '{person_coll}'
                       AND e.{person_side}_id = ANY({ids}::text[]) AND e.{person_side}_id IN (SELECT id FROM persons WHERE coll = '{person_coll}')
                       AND e.doc->>'edgeType' = ANY({types}::text[])"""
@@ -163,8 +163,8 @@ def _person_edges(*, record_side: str, person_side: str, person_coll: str, ids: 
 _PERSON_ANY_ORDER_SQL = (
     _PERSON_READ_SQL
     .replace("SELECT r.id, r.doc FROM (\n", """WITH persons AS MATERIALIZED (
-                  SELECT p.coll, p.id FROM graph.nodes p WHERE p.org_id = $1 AND p.coll = 'users' AND p.id = ANY($7::text[]) AND p.doc->>'orgId' = $2
-                  UNION ALL SELECT p.coll, p.id FROM graph.nodes p WHERE p.org_id = $1 AND p.coll = 'person' AND p.id = ANY($10::text[]) AND p.doc->>'orgId' = $2)
+                  SELECT p.coll, p.id FROM graph.nodes p
+                    WHERE p.org_id = $1 AND p.coll = ANY(ARRAY['users', 'person']) AND p.id = ANY($7::text[] || $10::text[]) AND p.doc->>'orgId' = $2)
                 SELECT r.id, r.doc FROM (\n""", 1)
     .replace(_PERSON_READ_SQL[_PERSON_READ_SQL.index("SELECT e.from_id AS id"):_PERSON_READ_SQL.index(") l\n")],
              "\n                  UNION ALL ".join((
@@ -174,7 +174,7 @@ _PERSON_ANY_ORDER_SQL = (
                  _person_edges(record_side="to", person_side="from", person_coll="person", ids="$10", types="$9"),
              )))
     .replace("JOIN graph.nodes r ON r.org_id = $1 AND r.coll = 'records' AND r.id = l.id\n                WHERE ",
-             "CROSS JOIN LATERAL (SELECT r.id, r.doc FROM graph.nodes r\n                WHERE r.org_id = $1 AND r.coll = 'records' AND r.id = l.id AND ")
+             "CROSS JOIN LATERAL (SELECT r.id, r.doc FROM graph.nodes r\n                WHERE r.org_id = $1 AND r.coll = l.coll AND r.id = l.id AND ")
     .replace("\n                LIMIT $6", "\n                ORDER BY r.org_id, r.coll, r.id LIMIT 1) r\n                LIMIT $6")
 )
 assert "CROSS JOIN LATERAL" in _PERSON_ANY_ORDER_SQL and _PERSON_ANY_ORDER_SQL.count("UNION ALL SELECT e.") == 3 and _PERSON_ANY_ORDER_SQL.count("LIMIT 1) r\n                LIMIT $6") == 1

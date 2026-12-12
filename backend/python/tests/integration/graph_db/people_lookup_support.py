@@ -799,14 +799,12 @@ async def _load_in_chunks(store: Store, world: World) -> None:
 async def check_broad_prefix_at_scale(store: Store, sizes: list[int], *, rounds: int = 10, hidden_decides: bool = False) -> list[dict]:
     """Bench on a real store: at each size, the broad prefix "person" (every one of the 200 people), a rare
     name, the hidden-only person and no match, through the route; each answer checked, then the median and worst of
-    ``rounds`` calls. The broad prefix must answer (never the 503) and lists the first 20 people by name. Hidden Heavy's
-    unreadable records sit in an app the reader reaches, so past the scan cap the lookup may only fail closed (503).
-    ``hidden_decides``: below that cap (``size // 10`` unreadable records, at most ``ENTITY_CANDIDATE_SCAN_CAP``) the lookup must decide it,
-    every round, as nobody and inside the deadline; a 503 there is the regression this bench exists for (the contract: ``people_lookup``'s
-    docstring, only the deadline stops a probe and then it fails closed, so a person whose few unreadable records cost a deadline is a slow
-    statement, not a refusal). A store whose cost for that is not yet bounded leaves it off."""
+    ``rounds`` calls. The broad prefix must answer (never the 503) and lists the first 20 people by name.
+    ``hidden_decides``: Hidden Heavy's unreadable records sit in an app the reader reaches, and the lookup must decide that person as nobody,
+    every round, inside the deadline, at every size. ``probe_any_readable`` walks a ref with no candidate count or scan cap (PostgreSQL's
+    person any-order and by-key scans return ``capped=False``), so a 503 there is only the deadline, which is the slow statement this bench
+    exists to catch. Without it (the other stores, whose cost for that is not yet bounded) the person may fail closed (503) or answer nobody."""
     from app.modules.retrieval.people_lookup import DEADLINE_SECONDS
-    from app.services.graph_db.common.utils import ENTITY_CANDIDATE_SCAN_CAP
 
     out = []
     for size in sizes:
@@ -819,9 +817,9 @@ async def check_broad_prefix_at_scale(store: Store, sizes: list[int], *, rounds:
             for label, q, want in (("broad prefix", "person", 20), ("rare name", "person 7", 1),
                                    ("hidden-only", "hidden heavy", 0), ("no match", "zebedee", 0)):
                 got = await lookup(store, world, ORG_A, ARJUN, q, AUTHOR)
-                decided = label != "hidden-only" or (hidden_decides and size // 10 <= ENTITY_CANDIDATE_SCAN_CAP)
+                decided = label != "hidden-only" or hidden_decides
                 if not decided and got == 503:
-                    # Past the store's scan cap of a person's unreadable records the probe cannot decide them: the
+                    # A store that does not decide hidden-only (``hidden_decides`` off) may fail closed on a person's unreadable records: the
                     # lookup fails closed (the generic 503), never "no one" from a part. Recorded, not a pass.
                     row["hidden-only answer"] = 503
                 else:

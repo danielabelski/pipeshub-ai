@@ -11,6 +11,11 @@ On main the planner drove the join from the records and re-read the person's edg
 records), and read the person's edges and records by their org alone (the index condition held no id).
 The read is bounded by what the person has, not by the records of the org.
 
+Two worlds: every person's records interleaved (record i is person i % 200's) at 20,000 records, and each person's records in one block (a
+per-user or per-space sync) at 50,000, where a record read through an index on the org alone scans the org's records until it reaches the id.
+The buffer bound alone does not tell the fix from main in the analysed state (main reads about 95 buffers there): the gate on how the edges and
+the nodes are read is the guard, the bound the backstop for the other states.
+
 Needs a migrated database: PG_CORE_URL, PG_ADMIN_URL, PG_POOLER=none.
 """
 from __future__ import annotations
@@ -28,15 +33,16 @@ from app.services.graph_db.postgres.entity_access import (
 )
 from tests.support import plan_gate
 
-from .test_departments_relink_plan import PARTITIONS, _admin
+from .test_departments_relink_plan import _admin
 from .test_grants import in_org
 
 pytestmark = pytest.mark.integration
 
-RECORDS = 20_000
 PEOPLE = 200
-# 100 edges and 100 records of the first person, with their reads: a few hundred buffers in every state, about 2,400 at most when other tests left rows in the partition. The driven-from-the-records plan read
-# millions; a read of the person's records by org alone 50,000.
+# (name, records, whether each person's records are one block of ids; the last person is read, whose block is last in insertion order). 100 and 250 records of the first person, with their reads: a few hundred
+# buffers in every state, about 2,400 at most when other tests left rows in the partition. The driven-from-the-records plan read millions; a
+# read of the person's records through an index on the org alone, 50,000.
+WORLDS = [("interleaved-20k", 20_000, False), ("blocks-50k", 50_000, True)]
 MAX_BUFFERS = 5_000
 
 
@@ -44,7 +50,7 @@ def _buffers(plan: dict) -> int:
     return int(plan.get("Shared Hit Blocks", 0)) + int(plan.get("Shared Read Blocks", 0))
 
 
-async def _load(pg_db, org: str, records: int, people: int) -> None:
+async def _load(pg_db, org: str, records: int, people: int, *, blocks: bool = False) -> None:
     with in_org(org):
         await pg_db.run(lambda tx: tx.execute("""INSERT INTO graph.nodes SELECT $1, 'records', 'r' || i,
             jsonb_build_object('orgId', $1::text, 'connectorId', 'app', 'isDeleted', false, 'indexingStatus', 'COMPLETED', 'recordType', 'FILE')
@@ -52,8 +58,8 @@ async def _load(pg_db, org: str, records: int, people: int) -> None:
         await pg_db.run(lambda tx: tx.execute("""INSERT INTO graph.nodes SELECT $1, 'users', 'u' || i,
             jsonb_build_object('orgId', $1::text) FROM generate_series(0, $2::int - 1) i""", org, people), write=True)
         await pg_db.run(lambda tx: tx.execute("""INSERT INTO graph.edges (org_id, coll, from_coll, from_id, to_coll, to_id, doc)
-            SELECT $1, 'entityRelations', 'records', 'r' || i, 'users', 'u' || (i % $3::int), jsonb_build_object('edgeType', 'AUTHORED_BY')
-            FROM generate_series(0, $2::int - 1) i""", org, records, people), write=True)
+            SELECT $1, 'entityRelations', 'records', 'r' || i, 'users', 'u' || (CASE WHEN $4 THEN i / ($2::int / $3::int) ELSE i % $3::int END),
+            jsonb_build_object('edgeType', 'AUTHORED_BY') FROM generate_series(0, $2::int - 1) i""", org, records, people, blocks), write=True)
 
 
 async def _erase(pg_db, org: str) -> None:
@@ -72,58 +78,50 @@ async def _leaves(org: str) -> list[str]:
         await admin.close()
 
 
-async def _statistics_outside(leaves: list[str]) -> dict[str, int]:
-    """The column statistics of every partition but ``leaves``: what this test must not take away."""
-    admin = await asyncpg.connect(os.environ["PG_ADMIN_URL"])
-    try:
-        rows = await admin.fetch(f"""SELECT starelid::regclass::text AS leaf, count(*) AS n FROM pg_statistic
-            WHERE starelid IN ({PARTITIONS}) AND NOT starelid::regclass::text = ANY($1) GROUP BY 1""", leaves)
-        return {r["leaf"]: r["n"] for r in rows}
-    finally:
-        await admin.close()
-
-
-@pytest.mark.pg_table_lock           # writes planner statistics of the partitions that hold this test's orgs
+@pytest.mark.pg_table_lock           # writes planner statistics of the two partitions that hold this test's org
 @pytest.mark.parametrize("sql", [_PERSON_ANY_ORDER_SQL, _PERSON_ANY_ORDER_LISTED_SQL], ids=["indexed", "listed"])
 @pytest.mark.parametrize("state", ["no statistics", "other orgs", "analysed"])
-async def test_the_read_is_bounded_by_the_persons_edges_not_the_orgs_records(pg_provider, pg_db, sql: str, state: str) -> None:
+@pytest.mark.parametrize(("world", "records", "blocks"), WORLDS, ids=[w[0] for w in WORLDS])
+async def test_the_read_is_bounded_by_the_persons_edges_not_the_orgs_records(
+    pg_provider, pg_db, sql: str, state: str, world: str, records: int, blocks: bool,
+) -> None:
     org = uuid.uuid4().hex[:24]
     others = [uuid.uuid4().hex[:24] for _ in range(96)]
     leaves: list[str] = []
-    outside: dict[str, int] = {}
     try:
+        await _load(pg_db, org, 1, 1)          # a first row, to know which partitions this org lives in
+        leaves = await _leaves(org)
+        assert len(leaves) == 2, leaves        # one partition of the nodes and one of the edges: the statistics touched are those two
         if state == "other orgs":
             for other in others:               # every partition holds a few rows of another org when it is analysed
                 await _load(pg_db, other, 5, 2)
-        await _load(pg_db, org, 1, 1)          # a first row, to know which partitions this org lives in
-        leaves = await _leaves(org)
-        outside = await _statistics_outside(leaves)
-        if state == "other orgs":
             await _admin("; ".join(f"ANALYZE {leaf}" for leaf in leaves))
         await _erase(pg_db, org)
-        await _load(pg_db, org, RECORDS, PEOPLE)
+        await _load(pg_db, org, records, PEOPLE, blocks=blocks)
         if state == "no statistics":
-            # As after a restore, before autovacuum analyses; other tests of the database, or autovacuum, may have analysed these tables.
+            # As after a restore, or an ANALYZE that was rolled back: the row counts are there, the column statistics are not.
             await _admin("DELETE FROM pg_statistic WHERE starelid IN (" + ", ".join(f"'{leaf}'::regclass" for leaf in leaves) + ")")
         elif state == "analysed":
             await _admin("; ".join(f"ANALYZE {leaf}" for leaf in leaves))
 
         async def explain(tx) -> dict:
-            rows = await tx.fetch("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, org, org, ["app"], None, None, 10, ["u0"], ["AUTHORED_BY"], ["AUTHORED_BY"], [])
+            rows = await tx.fetch("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, org, org, ["app"], None, None, 10, [f"u{PEOPLE - 1}"], ["AUTHORED_BY"], ["AUTHORED_BY"], [])
             return json.loads(rows[0][0])[0]["Plan"]
 
         with in_org(org):
             plan = await pg_db.run(explain)
-        assert _buffers(plan) <= MAX_BUFFERS, f"{state}: {_buffers(plan)} buffers for a person with {RECORDS // PEOPLE} records among {RECORDS}"
-        # The person's edges are read by the person's id, not by the org: the edge indexes are (org, id, type), and a read that only holds the org
-        # (an index scan, every index scan under a bitmap heap scan, a sequential scan) reads every entity relation of the org per statement.
-        assert not (bad := plan_gate.unkeyed(plan, "edges", r"\b(to_id|from_id)\b")), f"{state}: the edges are not read by the person's id: {bad}"
+        what = f"{world}, {state}"
+        assert _buffers(plan) <= MAX_BUFFERS, f"{what}: {_buffers(plan)} buffers for a person with {records // PEOPLE} records among {records}"
+        # The guard (the bound above does not tell main from the fix when the statistics are the org's own): the person's edges are read by the
+        # person's id, and the nodes (the person's node, each record) by their id, not by the org alone (an index scan, every index scan under a
+        # bitmap heap scan, a sequential scan). A read by org alone scans the org's edges or records once per statement or once per record.
+        assert not (bad := plan_gate.unkeyed(plan, "edges", r"\b(to_id|from_id)\b")), f"{what}: the edges are not read by the person's id: {bad}"
+        assert not (bad := plan_gate.unkeyed(plan, "nodes", r"\bid = ")), f"{what}: the nodes are not read by their id: {bad}"
     finally:
         await _erase(pg_db, org)
         for other in others:
             await _erase(pg_db, other)
         if leaves:
-            # The partitions this test emptied are analysed again, as they were; the statistics of every other partition are not touched.
+            # The two partitions are analysed once their rows are gone, as autovacuum would leave them (whatever state they were in, this test
+            # set its own); the statistics of every other partition were never touched.
             await _admin("; ".join(f"ANALYZE {leaf}" for leaf in leaves))
-            after = await _statistics_outside(leaves)  # autovacuum may add statistics meanwhile; none may be taken away
-            assert all(after.get(leaf, 0) >= n for leaf, n in outside.items()), "the test removed statistics of partitions it does not use"
