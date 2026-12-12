@@ -23767,7 +23767,8 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
                 self._KH_LISTS: {k: parameters[k] for k in read},
             }
         try:
-            return await self._kh_run(query, parameters, txn_id, timeout=timeout, fresh_plan=fresh_plan)
+            # Passed only when set: a caller (or a stub) written before it answers the rest, as `check_access` passes its limit.
+            return await self._kh_run(query, parameters, txn_id, timeout=timeout, **({"fresh_plan": True} if fresh_plan else {}))
         except KnowledgeHubListingBusy:
             raise
         except Exception as e:
@@ -24745,7 +24746,7 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
         it compiled once into a plan that ran out of a transaction's memory (4 million page hits, 195 MiB). Both are the plan the server compiled first
         and keeps (`replan=skip`). The nodes are compared, not their ids: a node with no id would make ``IN`` null and ``NOT`` of it drop a seed."""
         if upward:
-            step = (f"{hop} AND kh_ou.relationshipType {hierarchy}"
+            step = (f"kh_ou.relationshipType {hierarchy} AND {hop}"
                     " AND NOT (kh_op:RecordGroup AND coalesce(kh_op.permissionModel, '') = 'RECORD_GROUP_LEVEL' AND coalesce(kh_op.connectorId, '') = app.id)")
             return f"(app IN {Neo4jProvider._kh_v3_reached(v, step, 'sd', child='kh_oc', parent='kh_op', rel='kh_ou')})"
         pattern = Neo4jProvider._kh_v3_reach_pattern(v, hop=hop, hierarchy=hierarchy)
