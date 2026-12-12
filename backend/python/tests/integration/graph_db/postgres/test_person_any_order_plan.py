@@ -9,7 +9,8 @@ The statement joins each entity-relation edge of the person to its record. Three
 
 On main the planner drove the join from the records and re-read the person's edges once per record (4.6 million buffers for 2,000
 records), and read the person's edges and records by their org alone (the index condition held no id).
-The read is bounded by what the person has, not by the records of the org.
+The read is bounded by what the person has, not by the records of the org. Four statements: the any-order read and the by-key read (the one
+``probe_any_readable`` falls back to when the any-order window is full and unreadable), each over the indexed and the listed records.
 
 Two worlds: every person's records interleaved (record i is person i % 200's) at 20,000 records, and each person's records in one block (a
 per-user or per-space sync) at 50,000, where a record read through an index on the org alone scans the org's records until it reaches the id.
@@ -30,6 +31,8 @@ import pytest
 from app.services.graph_db.postgres.entity_access import (
     _PERSON_ANY_ORDER_LISTED_SQL,
     _PERSON_ANY_ORDER_SQL,
+    _PERSON_BY_KEY_LISTED_SQL,
+    _PERSON_BY_KEY_SQL,
 )
 from tests.support import plan_gate
 
@@ -79,7 +82,8 @@ async def _leaves(org: str) -> list[str]:
 
 
 @pytest.mark.pg_table_lock           # writes planner statistics of the two partitions that hold this test's org
-@pytest.mark.parametrize("sql", [_PERSON_ANY_ORDER_SQL, _PERSON_ANY_ORDER_LISTED_SQL], ids=["indexed", "listed"])
+@pytest.mark.parametrize("sql", [_PERSON_ANY_ORDER_SQL, _PERSON_ANY_ORDER_LISTED_SQL, _PERSON_BY_KEY_SQL, _PERSON_BY_KEY_LISTED_SQL],
+                         ids=["indexed", "listed", "by-key", "by-key-listed"])
 @pytest.mark.parametrize("state", ["no statistics", "other orgs", "analysed"])
 @pytest.mark.parametrize(("world", "records", "blocks"), WORLDS, ids=[w[0] for w in WORLDS])
 async def test_the_read_is_bounded_by_the_persons_edges_not_the_orgs_records(
@@ -105,7 +109,8 @@ async def test_the_read_is_bounded_by_the_persons_edges_not_the_orgs_records(
             await _admin("; ".join(f"ANALYZE {leaf}" for leaf in leaves))
 
         async def explain(tx) -> dict:
-            rows = await tx.fetch("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, org, org, ["app"], None, None, 10, [f"u{PEOPLE - 1}"], ["AUTHORED_BY"], ["AUTHORED_BY"], [])
+            rows = await tx.fetch("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, org, org, ["app"], None, None, 10, [f"u{PEOPLE - 1}"], ["AUTHORED_BY"], ["AUTHORED_BY"], [],
+                                  *([None] if "$11" in sql else []))
             return json.loads(rows[0][0])[0]["Plan"]
 
         with in_org(org):
