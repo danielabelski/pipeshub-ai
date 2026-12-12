@@ -563,6 +563,8 @@ def _is_class_expr(node: ast.AST | None) -> bool:
 def _class_aliases(scope: ast.AST) -> frozenset[str]:
     """The names ``scope`` assigns a class (``klass = C``) or another such name (``other = klass``), found once per function or module."""
     pairs = [(t.id, node.value) for node in ast.walk(scope) if isinstance(node, ast.Assign) for t in node.targets if isinstance(t, ast.Name)]
+    pairs += [(node.target.id, node.value) for node in ast.walk(scope)
+              if isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name)]
     known: set[str] = set()
     changed = True
     while changed:
@@ -632,6 +634,8 @@ def _is_plain(fn: ast.AST, tree: ast.Module) -> bool:
         if not isinstance(decorator, ast.Name):
             return False
         if decorator.id in BUILTIN_PRESERVING:
+            if _name_bound_in(tree, decorator.id, None):
+                return False
             continue
         modules = TYPING_PRESERVING.get(decorator.id)
         imports = [s for s in tree.body if isinstance(s, ast.ImportFrom) and s.module in (modules or ())
@@ -639,14 +643,21 @@ def _is_plain(fn: ast.AST, tree: ast.Module) -> bool:
         if not modules or len(imports) != 1:
             return False
         # nothing else binds the name anywhere in the file: not an assignment, a definition, a parameter, a second import
-        for n in ast.walk(tree):
-            if ((isinstance(n, ast.Name) and n.id == decorator.id and isinstance(n.ctx, (ast.Store, ast.Del)))
-                    or (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == decorator.id)
-                    or (isinstance(n, ast.arg) and n.arg == decorator.id)
-                    or (isinstance(n, (ast.Import, ast.ImportFrom)) and n is not imports[0]
-                        and any((a.asname or a.name.split(".")[0]) == decorator.id for a in n.names))):
-                return False
+        if _name_bound_in(tree, decorator.id, imports[0]):
+            return False
     return True
+
+
+def _name_bound_in(tree: ast.Module, name: str, except_import: ast.stmt | None) -> bool:
+    """Whether anything in the file binds ``name`` (an assignment, a definition, a parameter, an import other than ``except_import``), in any scope."""
+    for n in ast.walk(tree):
+        if ((isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del)))
+                or (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name)
+                or (isinstance(n, ast.arg) and n.arg == name)
+                or (isinstance(n, (ast.Import, ast.ImportFrom)) and n is not except_import
+                    and any((a.asname or a.name.split(".")[0]) == name for a in n.names))):
+            return True
+    return False
 
 
 def _binds(call: ast.Call, fn: ast.AST, offset: int) -> bool:
