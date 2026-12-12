@@ -801,9 +801,12 @@ async def check_broad_prefix_at_scale(store: Store, sizes: list[int], *, rounds:
     name, the hidden-only person and no match, through the route; each answer checked, then the median and worst of
     ``rounds`` calls. The broad prefix must answer (never the 503) and lists the first 20 people by name.
     ``hidden_decides``: Hidden Heavy's unreadable records sit in an app the reader reaches, and the lookup must decide that person as nobody,
-    every round, inside the deadline, at every size. ``probe_any_readable`` walks a ref with no candidate count or scan cap (PostgreSQL's
-    person any-order and by-key scans return ``capped=False``), so a 503 there is only the deadline, which is the slow statement this bench
-    exists to catch. Without it (the other stores, whose cost for that is not yet bounded) the person may fail closed (503) or answer nobody."""
+    every round, inside the deadline, at the sizes of the bench. ``probe_any_readable`` walks a ref with no candidate count or scan cap
+    (PostgreSQL's person any-order and by-key scans return ``capped=False``), so a 503 there is only the deadline, which is the slow statement this
+    bench exists to catch. The cost of deciding is the person's edges (the by-key read sorts their ids, one each): about 0.4 s at 20,000 records,
+    0.9 s at 50,000, and 1.7 s at 100,000, where it nears the deadline. Without the flag (the other stores, whose cost for that is not yet bounded)
+    the person may fail closed (503) or answer nobody.
+    """
     from app.modules.retrieval.people_lookup import DEADLINE_SECONDS
 
     out = []
