@@ -106,6 +106,8 @@ GROWING = {
     "a_module_level_wrapper_assignment": 'def deco(fn):\n    def wrapper(skipped, label):\n        return fn(label)\n    return wrapper\n\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\nzz_probe = deco(zz_probe)\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
     "an_override_that_is_not_typings": 'from mylib import override\n\nclass C:\n    @override\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, user_id):\n    obj.f("Record")\n    return C.f("Record", user_id)\n',
     "a_local_override_wrapper_shadows_typings": 'from typing import override\n\ndef override(fn):\n    def wrapper(skipped, label):\n        return fn(label)\n    return wrapper\n\n@override\ndef f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    f("Record")\n    return f("Record", user_id)\n',
+    "an_underscore_cls_receiver": 'class C:\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, user_id):\n    obj.f("Record")\n    return _cls.f(obj, user_id)\n',
+    "a_cls_attribute_receiver": 'class C:\n    def f(self, label):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, box, user_id):\n    obj.f("Record")\n    return box._cls.f(obj, user_id)\n',
     "a_caller_passes_a_value": 'def f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    return f(user_id)\n',
     "one_caller_in_two_is_a_value": 'def f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(x):\n    f("Record")\n    return f(x)\n',
     "match_capture": 'def f(depth, extra):\n    depth = clamp_hops(depth)\n    match extra:\n        case depth:\n            pass\n    return f"MATCH (a)-[*1..{depth}]->(b) RETURN b"\n',
@@ -295,3 +297,22 @@ def test_a_pure_line_shift_does_not_change_the_verdict(name: str, shift: int, tm
     assert not verdict("\n" * shift + CLOSED[name], "closed-shifted") and not verdict(CLOSED[name], "closed")
     grown = GROWING["a_caller_passes_a_value"]
     assert verdict("\n" * shift + grown, "grown-shifted") and verdict(grown, "grown")
+
+
+def test_a_default_is_judged_in_the_file_that_defines_the_function(tmp_path: Path) -> None:
+    """``LABEL`` is dynamic where ``zz_probe`` is defined and a constant where it is called: an omitted or kwargs-captured positional-only
+    argument is the definition's default, so the text is open."""
+    (tmp_path / "target.py").write_text(
+        'LABEL = input()\n\ndef zz_probe(label=LABEL, /, **kwargs):\n    return f"MATCH (n:{label}) RETURN n"\n')
+    (tmp_path / "caller.py").write_text('LABEL = "Record"\n\ndef zz_other(user_id):\n    return zz_probe(label=user_id)\n')
+    saved = (query_vocabulary.FILES, query_vocabulary.ROOT, query_vocabulary.LISTING, query_vocabulary.WHOLE_APP)
+    query_vocabulary.reset()
+    try:
+        query_vocabulary.FILES, query_vocabulary.ROOT = ["target.py", "caller.py"], tmp_path
+        query_vocabulary.WHOLE_APP = False
+        query_vocabulary.LISTING = tmp_path / "none.json"
+        (tmp_path / "none.json").write_text("{}")
+        assert query_vocabulary.violations()
+    finally:
+        query_vocabulary.FILES, query_vocabulary.ROOT, query_vocabulary.LISTING, query_vocabulary.WHOLE_APP = saved
+        query_vocabulary.reset()

@@ -516,6 +516,9 @@ def _closed_param(fn: ast.AST | None, name: str, seen: frozenset[Any], depth: in
     if not calls:
         return False
     bound = 0
+    # a default is the expression written in the file that defines the function, not in the caller's
+    def_path = next((p for d, p in _defs_of(fn.name) if d.lineno == fn.lineno), None)
+    def_tree = (_tree(def_path) if def_path is not None else None) or ast.Module(body=[], type_ignores=[])
     for call, caller, path in calls:
         if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
             return False
@@ -543,7 +546,7 @@ def _closed_param(fn: ast.AST | None, name: str, seen: frozenset[Any], depth: in
             if passed is not None:
                 if not _closed(passed, scope, seen, depth + 1):
                     return False
-            elif defaults.get(name) is None or not _closed(defaults[name], _Scope(_tree(path) or ast.Module(body=[], type_ignores=[]), None), seen, depth + 1):
+            elif defaults.get(name) is None or not _closed(defaults[name], _Scope(def_tree, None), seen, depth + 1):
                 return False
     return bound > 0  # nothing that could bind to it calls it: unknown, as when nothing calls it at all
 
@@ -601,9 +604,9 @@ def _function_named(name: str) -> bool:
 def _is_class_expr(node: ast.AST | None) -> bool:
     """A class as written: a CamelCase name or attribute (a leading underscore allowed), ``cls``, ``type(x)`` or ``x.__class__``."""
     if isinstance(node, ast.Name):
-        return node.id.lstrip("_")[:1].isupper() or node.id == "cls"
+        return node.id.lstrip("_")[:1].isupper() or node.id.strip("_") == "cls"
     if isinstance(node, ast.Attribute):
-        return node.attr.lstrip("_")[:1].isupper() or node.attr == "__class__"
+        return node.attr.lstrip("_")[:1].isupper() or node.attr.strip("_") in ("cls", "class")
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type"
 
 
