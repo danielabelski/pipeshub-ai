@@ -23731,7 +23731,7 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
 
     async def _kh_query(
         self, query: str, parameters: dict[str, Any] | None = None, txn_id: str | None = None,
-        *, timeout: float | None = None,
+        *, timeout: float | None = None, fresh_plan: bool = False,
     ) -> list[dict]:
         """Run a knowledge-hub statement with its list parameters inside one map
         parameter. Neo4j keys a cached plan on the size class of every list
@@ -23767,7 +23767,7 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
                 self._KH_LISTS: {k: parameters[k] for k in read},
             }
         try:
-            return await self._kh_run(query, parameters, txn_id, timeout=timeout)
+            return await self._kh_run(query, parameters, txn_id, timeout=timeout, fresh_plan=fresh_plan)
         except KnowledgeHubListingBusy:
             raise
         except Exception as e:
@@ -23878,8 +23878,12 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
         return done
 
     async def _kh_run(
-        self, query: str, parameters: dict[str, Any], txn_id: str | None, *, timeout: float | None = None,
+        self, query: str, parameters: dict[str, Any], txn_id: str | None, *, timeout: float | None = None, fresh_plan: bool = False,
     ) -> list[dict]:
+        """``fresh_plan``: the statement is planned for this request (``replan=force``) and its plan is neither kept nor waited for. For a statement whose
+        plan the first compile can ruin: the seeds read ran 10 to 18 s per call, a page of a 32-page listing each, on the plan it compiled first (0.3 s
+        planned afresh), and it is small enough to plan on the request (0.13 to 0.35 s measured), unlike the flatten and browse statements the kept plans
+        were made for (#6350)."""
         if txn_id is not None:
             # Inside a transaction the statement shares that transaction's session and limit.
             return await self.client.execute_query(
@@ -23888,6 +23892,10 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
             )
         if self._kh_time_left(None) == 0:
             raise KnowledgeHubListingBusy(timed_out=True)
+        if fresh_plan:
+            return await self._kh_timed(self._kh_until_deadline(self.client.execute_query(
+                "CYPHER replan=force " + query.lstrip(), parameters=parameters, plain=True,
+                timeout=self._kh_time_left(self._KH_QUERY_TIMEOUT_S if timeout is None else timeout))))
         await self._kh_server_restarted(timeout)
         planning, planned = self._kh_plans()
         # Neo4j keys a cached plan on the text and on the type of each parameter (a null sort key is another plan).
@@ -24730,14 +24738,17 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
         """Whether a browse of ``v`` starts from the App (`_kh_v3_reach_pattern`, ``hop`` written over ``kh_oc`` child and ``kh_op`` parent): what a
         row's arrow, a stub's way below it and the listing of a stub read, so that each lists what opening the node lists.
 
-        ``upward`` writes the same question with no far end bound: the routes up from ``v`` are collected (their tops' ids) and the App's id is looked
-        for in them. The seeds read (`_kh_v3_app_seeds`) asks it of every granted node. Written as ``EXISTS {{ ... (kh_ot) WHERE kh_ot = app }}`` the
-        planner may start the walk from the App and expand every child of every parent below it (154 million db hits for 6,213 granted ids, 35 s); with
-        the App named by id it compiled once into a plan that ran out of a transaction's memory (4 million page hits, 195 MiB). Both are the plan the
-        server compiled first and then keeps (`replan=skip`). With no end to bind the walk can only start at ``v``, whatever the statistics were."""
-        pattern = Neo4jProvider._kh_v3_reach_pattern(v, hop=hop, hierarchy=hierarchy)
+        ``upward`` asks it as the access check does (`_kh_v3_accessible_rows`): the nodes the walk up from ``v`` reaches (`_kh_v3_reached`, a level at a
+        time, each node once, the routes never enumerated) and ``app IN`` them, so the App is no end of a path for the planner to start from. The seeds
+        read (`_kh_v3_app_seeds`) asks it of every granted node. Written as ``EXISTS {{ ... (kh_ot) WHERE kh_ot = app }}`` the planner may start the
+        walk from the App and expand every child of every parent below it (154 million db hits for 6,213 granted ids, 35 s); with the App named by id
+        it compiled once into a plan that ran out of a transaction's memory (4 million page hits, 195 MiB). Both are the plan the server compiled first
+        and keeps (`replan=skip`). The nodes are compared, not their ids: a node with no id would make ``IN`` null and ``NOT`` of it drop a seed."""
         if upward:
-            return f"(app.id IN COLLECT {{ MATCH {pattern} RETURN DISTINCT kh_ot.id }})"
+            step = (f"{hop} AND kh_ou.relationshipType {hierarchy}"
+                    " AND NOT (kh_op:RecordGroup AND coalesce(kh_op.permissionModel, '') = 'RECORD_GROUP_LEVEL' AND coalesce(kh_op.connectorId, '') = app.id)")
+            return f"(app IN {Neo4jProvider._kh_v3_reached(v, step, 'sd', child='kh_oc', parent='kh_op', rel='kh_ou')})"
+        pattern = Neo4jProvider._kh_v3_reach_pattern(v, hop=hop, hierarchy=hierarchy)
         return f"EXISTS {{ MATCH {pattern} WHERE kh_ot = app }}"
 
     def _kh_v3_child_rule(
@@ -25107,7 +25118,7 @@ class Neo4jProvider(Neo4jExplorerMixin, NamedEntityGraphMixin, IGraphDBProvider)
         RETURN ids
             """
         rows = await self._kh_query(
-            query, parameters={"app_id": app_id, "grantedIds": granted_ids, "seedScope": declared_scope, "kh_cross": cross}, txn_id=transaction)
+            query, parameters={"app_id": app_id, "grantedIds": granted_ids, "seedScope": declared_scope, "kh_cross": cross}, txn_id=transaction, fresh_plan=True)
         return list(rows[0].get("ids") or []) if rows else []
 
     async def _kh_v3_app_declared_scope(

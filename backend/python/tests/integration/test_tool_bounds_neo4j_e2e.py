@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 import uuid
 from collections import deque
 from typing import TYPE_CHECKING, Any
@@ -284,17 +285,19 @@ async def test_the_seeds_read_binds_no_far_end_so_the_walk_starts_at_each_grante
     """The seeds read asks, of each granted node, whether the walk from the App reaches it. With the App bound at the far end of that walk (by node
     identity, `WHERE kh_ot = app`, or by id, `kh_ot.id = app.id`) Neo4j may plan the walk from the App down and expand every child of every parent
     below it: 154 million db hits for 6,213 ids on the first, an out-of-memory plan (4 million page hits, 195 MiB) on the second, each as the plan the
-    server compiled first and keeps (`replan=skip`). The statement now collects the ids of the tops each walk reaches and looks for the App's id in
-    them, so the walk has no end to start from.
+    server compiled first and keeps (`replan=skip`). The statement now asks it as the access check does, `app IN <the nodes the walk up reaches>`
+    (`_kh_v3_reached`: a level at a time, each node once), so the walk has no end to start from.
 
     This pins the statement's text, not a measurement: `PROFILE` and `EXPLAIN` plan afresh and show a plan other than the one in use, and the plan
     in use depends on the statistics at the moment it was compiled. `test_unplaced[3]` and the kh-browse-cost job are the behavioural checks."""
     w = fresh_w
     rows = await w.g.client.execute_query("MATCH (n) WHERE (n:Record OR n:RecordGroup) AND n.connectorId = $a RETURN n.id AS id", parameters={"a": w.app})
     seen: list[str] = []
+    fresh: list[Any] = []
 
     async def spy(query: str, parameters: Any = None, **kw: Any) -> list[dict]:  # noqa: ANN401
         seen.append(query)
+        fresh.append(kw.get("fresh_plan"))
         return []
     w.g._kh_query = spy
     try:
@@ -302,9 +305,73 @@ async def test_the_seeds_read_binds_no_far_end_so_the_walk_starts_at_each_grante
     finally:
         del w.g._kh_query
     assert len(seen) == 1, len(seen)
+    assert fresh == [True], fresh      # planned for the request: a kept plan is the first compile's, whatever the store has become
     text = " ".join(seen[0].split())
-    assert "app.id IN COLLECT { MATCH" in text and "RETURN DISTINCT kh_ot.id }" in text, text[:400]
-    assert "kh_ot = app" not in text and "kh_ot.id = app.id" not in text, text[:400]
+    assert "NOT (app IN reduce(" in text, text[:400]
+    assert "kh_ot" not in text and "COLLECT {" not in text, text[:400]
+
+
+async def test_a_granted_node_whose_route_ends_at_a_node_with_no_id_is_still_a_seed(fresh_w) -> None:
+    """Behaviour, not text. A route that ends at a node the walk cannot take to the App leaves the granted node unreached, so it is a seed. Comparing ids
+    would make `app.id IN [null]` null for a top with no id, and `NOT` of that drops the seed the `EXISTS` form kept."""
+    w = fresh_w
+    await w.g.client.execute_query(
+        "CREATE (x:Record {id: $x, connectorId: $app, orgId: $org}) CREATE (p:RecordGroup {connectorId: $app, orgId: $org}) "
+        "CREATE (p)-[:NODE_RELATION {relationshipType: 'PARENT_CHILD'}]->(x)", parameters={"x": f"x-noid-{w.run}", "app": w.app, "org": w.org})
+    seeds = await w.g._kh_v3_app_seeds(w.app, [f"x-noid-{w.run}"], [], state=False, transaction=None, cross=None)
+    assert seeds == [f"x-noid-{w.run}"], seeds
+
+
+async def test_the_seeds_read_costs_the_nodes_above_a_granted_node_not_the_routes_to_them(fresh_w) -> None:
+    """A ladder of 24 levels, two nodes each, every node a child of both nodes above it: a leaf has 2^24 routes to the App and 48 nodes above it. Matched as
+    a path, the walk enumerates the routes (16 million: the transaction's memory, or minutes); read a level at a time, each node once, it is 48 steps. A
+    connector whose nodes have several parents is the one the seeds read serves."""
+    import asyncio
+
+    w = fresh_w
+    levels = 24
+    nodes_ = [[f"lad-{w.run}-{lv}{side}" for side in "ab"] for lv in range(levels)]
+    flat = [n for pair in nodes_ for n in pair]
+    await w.g.client.execute_query(
+        "UNWIND $ids AS id CREATE (:Record {id: id, connectorId: $app, orgId: $org})", parameters={"ids": flat, "app": w.app, "org": w.org})
+    edges = [(w.app, n) for n in nodes_[0]] + [(a, b) for lv in range(levels - 1) for a in nodes_[lv] for b in nodes_[lv + 1]]
+    await w.g.client.execute_query(
+        "UNWIND $e AS e MATCH (p {id: e[0]}) MATCH (c:Record {id: e[1]}) WHERE p.connectorId = $app OR p.id = $app "
+        "CREATE (p)-[:NODE_RELATION {relationshipType: 'PARENT_CHILD'}]->(c)", parameters={"e": [list(x) for x in edges], "app": w.app})
+    seeds = await asyncio.wait_for(
+        w.g._kh_v3_app_seeds(w.app, flat, [], state=False, transaction=None, cross=None), timeout=60)
+    assert seeds == [], seeds      # every node of the ladder is reached from the App
+
+
+async def test_the_seeds_read_is_planned_once_per_request(fresh_w, monkeypatch) -> None:
+    """One seeds read, one planning, per page request (never one per page of work inside it), and it is planned afresh (`replan=force`)."""
+    w = fresh_w
+    real = w.g.client.execute_query
+    reads: list[str] = []
+    took: list[float] = []
+
+    async def counted(query: str, *a: object, **kw: object) -> list[dict]:
+        if "UNWIND $kh_lists.grantedIds AS kh_gid" in query:
+            reads.append(query.lstrip()[:20])
+            t = time.monotonic()
+            try:
+                return await real(query, *a, **kw)
+            finally:
+                took.append(time.monotonic() - t)
+        return await real(query, *a, **kw)
+    monkeypatch.setattr(w.g.client, "execute_query", counted)
+    pages_asked: list[int] = []
+    real_page = w.g.get_knowledge_hub_connector_page_v3
+
+    async def counted_page(*a: object, **k: object) -> dict[str, Any]:
+        pages_asked.append(1)
+        return await real_page(*a, **k)
+    monkeypatch.setattr(w.g, "get_knowledge_hub_connector_page_v3", counted_page)
+    _, pages, _ = await nodes(w, w.app, "app", flattened=True, depth=3, limit=1000)
+    assert pages > 3 and len(pages_asked) >= pages
+    assert 0 < len(reads) <= len(pages_asked), (len(reads), len(pages_asked))
+    assert set(reads) == {"CYPHER replan=force "}, set(reads)
+    print(f"seeds reads: {len(reads)} for {len(pages_asked)} page requests, {sum(took):.1f} s in all, {max(took):.2f} s the longest")
 
 
 @pytest.mark.parametrize("depth", [1, 2, 3])
