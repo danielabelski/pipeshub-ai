@@ -525,9 +525,7 @@ def _closed_param(fn: ast.AST | None, name: str, seen: frozenset[Any], depth: in
         # another function's call, not this one with its receiver passed twice. Every reading that fits is checked: the parameter is closed only if
         # each of them passes it closed.
         receiver = call.func.value if is_method else None  # type: ignore[attr-defined]
-        through_a_class = (isinstance(receiver, ast.Name) and (receiver.id.lstrip("_")[:1].isupper() or receiver.id == "cls")) or (
-            isinstance(receiver, ast.Attribute) and (receiver.attr.lstrip("_")[:1].isupper() or receiver.attr == "__class__")) or (
-            isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Name) and receiver.func.id == "type")
+        through_a_class = _names_a_class(receiver, caller, path)
         readings = (1, 0) if through_a_class else (1,) if is_method else (0,)
         fits = [o for o in readings if _binds(call, fn, o)]
         if not fits and _signature_is_the_defs(fn):
@@ -551,26 +549,81 @@ def _closed_param(fn: ast.AST | None, name: str, seen: frozenset[Any], depth: in
 
 
 # Decorators that leave a function's signature as written. Any other (a wrapper that adds, removes or renames a parameter) means a call
-# may pass what the ``def`` does not take, so no call of it is set aside. A name counts only if nothing in the application defines a function
-# of that name (a local ``cache`` that wraps is not ``functools.cache``); the ones that are not builtins must be written ``functools.<name>``.
-SIGNATURE_PRESERVING = {"override", "staticmethod", "classmethod", "abstractmethod", "final"}
-SIGNATURE_PRESERVING_FUNCTOOLS = {"cache", "lru_cache", "cached_property"}
+# may pass what the ``def`` does not take, so no call of it is set aside. A name counts only if it is a builtin (``staticmethod``,
+# ``classmethod``) or is imported in the function's module from ``typing``, ``typing_extensions`` or ``abc`` (or ``functools`` for the caches),
+# and nothing in the application defines a function (not a method) of that name; and the function is not rebound (``f = g(f)``).
+BUILTIN_PRESERVING = {"staticmethod", "classmethod"}
+IMPORTED_PRESERVING = {"typing": {"override", "final"}, "typing_extensions": {"override", "final"}, "abc": {"abstractmethod"},
+                       "functools": {"cache", "lru_cache", "cached_property"}}
+
+
+def _imported_from(tree: ast.AST, module: str, name: str) -> bool:
+    """Whether ``name`` (as the decorator is written) is bound in ``tree`` by ``from <module> import <it>`` or ``import <module>``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == module and any((a.asname or a.name) == name and a.name in IMPORTED_PRESERVING[module] for a in node.names):
+            return True
+    return False
 
 
 def _signature_is_the_defs(fn: ast.AST) -> bool:
     assert isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+    path = next((p for d, p in _defs_of(fn.name) if d.lineno == fn.lineno), None)
+    tree = _tree(path) if path is not None else None
+    if tree is not None:
+        # a module or class level ``f = g(f)`` wraps the function under the name its callers use
+        statements = [*tree.body, *(n for c in tree.body if isinstance(c, ast.ClassDef) for n in c.body)]  # not the bodies of functions
+        for node in statements:
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and any(isinstance(t, ast.Name) and t.id == fn.name for t in node.targets):
+                return False
     for decorator in fn.decorator_list:
         target = decorator.func if isinstance(decorator, ast.Call) else decorator
-        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "functools":
-            ok = target.attr in SIGNATURE_PRESERVING_FUNCTOOLS
+        if isinstance(target, ast.Name) and target.id in BUILTIN_PRESERVING:
+            ok = not _function_named(target.id)
         elif isinstance(target, ast.Name):
-            ok = target.id in SIGNATURE_PRESERVING and not any(
-                not d_fn.args.args or d_fn.args.args[0].arg not in ("self", "cls") for d_fn, *_ in _defs_of(target.id))
+            ok = tree is not None and not _function_named(target.id) and any(
+                _imported_from(tree, module, target.id) for module in IMPORTED_PRESERVING)
+        elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id in IMPORTED_PRESERVING:
+            module = target.value.id
+            ok = target.attr in IMPORTED_PRESERVING[module] and tree is not None and any(
+                isinstance(n, ast.Import) and any((a.asname or a.name) == module and a.name == module for a in n.names) for n in ast.walk(tree))
         else:
             ok = False
         if not ok:
             return False
     return True
+
+
+def _function_named(name: str) -> bool:
+    """Whether the application defines a function (not a method) of this name: it would shadow a decorator of that name."""
+    return any(not d.args.args or d.args.args[0].arg not in ("self", "cls") for d, *_ in _defs_of(name))
+
+
+def _is_class_expr(node: ast.AST | None) -> bool:
+    """A class as written: a CamelCase name or attribute (a leading underscore allowed), ``cls``, ``type(x)`` or ``x.__class__``."""
+    if isinstance(node, ast.Name):
+        return node.id.lstrip("_")[:1].isupper() or node.id == "cls"
+    if isinstance(node, ast.Attribute):
+        return node.attr.lstrip("_")[:1].isupper() or node.attr == "__class__"
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type"
+
+
+@cache
+def _class_aliases(scope: ast.AST) -> frozenset[str]:
+    """The names ``scope`` assigns a class to (``klass = C``), found once per function or module."""
+    return frozenset(
+        t.id for node in ast.walk(scope) if isinstance(node, ast.Assign) and _is_class_expr(node.value)
+        for t in node.targets if isinstance(t, ast.Name)
+    )
+
+
+def _names_a_class(receiver: ast.AST | None, caller: ast.AST | None, path: Path) -> bool:
+    """Whether ``receiver`` is a class (see :func:`_is_class_expr`) or a name the calling function (or its module) assigns one to
+    (``klass = C``): then ``klass.f(obj, x)`` passes the receiver as the first argument."""
+    if _is_class_expr(receiver):
+        return True
+    if not isinstance(receiver, ast.Name):
+        return False
+    return any(scope is not None and receiver.id in _class_aliases(scope) for scope in (caller, _tree(path)))
 
 
 def _binds(call: ast.Call, fn: ast.AST, offset: int) -> bool:
