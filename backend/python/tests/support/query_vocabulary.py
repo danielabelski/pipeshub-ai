@@ -530,6 +530,8 @@ def _closed_param(fn: ast.AST | None, name: str, seen: frozenset[Any], depth: in
         receiver = call.func.value if is_method else None  # type: ignore[attr-defined]
         readings = (0,) if not is_method else (1, 0) if _names_a_class(receiver, caller, path) else (1,)
         fits = [o for o in readings if _binds(call, fn, o)]
+        if not fits and is_method and 0 not in readings and not (isinstance(receiver, ast.Name) and receiver.id == "self") and _binds(call, fn, 0):
+            fits = [0]  # a receiver the scan does not know (a parameter, an item, ``self.provider_cls``): it may be a class, passing the receiver first
         if not fits:
             if skippable:
                 continue  # a call by the same name of another function: no reading of its arguments fits this plain signature
@@ -606,6 +608,30 @@ def _top_level_statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
                 yield from _top_level_statements(handler.body)
 
 
+def _scope_bodies(tree: ast.Module) -> Iterator[list[ast.stmt]]:
+    """The body of the module and of every class (not of functions): the statements of one scope, compound statements flattened by the caller."""
+    yield tree.body
+    for stmt in _top_level_statements(tree.body):
+        if isinstance(stmt, ast.ClassDef):
+            yield stmt.body
+
+
+def _scope_defines_twice(body: list[ast.stmt], name: str) -> bool:
+    """Whether ``name`` is defined by ``def`` or ``class`` more than once in this scope (through ``if`` / ``try`` / loops, not into a class or function)."""
+    def count(stmts: list[ast.stmt]) -> int:
+        n = 0
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                n += stmt.name == name
+            elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)):
+                for field in ("body", "orelse", "finalbody"):
+                    n += count(getattr(stmt, field, []) or [])
+                for handler in getattr(stmt, "handlers", []) or []:
+                    n += count(handler.body)
+        return n
+    return count(body) > 1
+
+
 def _binds_name(stmt: ast.stmt, name: str) -> bool:
     """Whether ``stmt`` binds ``name`` by itself: an assignment, an import, a loop or ``with`` target (its own header, not what it contains)."""
     if isinstance(stmt, (ast.Import, ast.ImportFrom)):
@@ -630,6 +656,8 @@ def _is_plain(fn: ast.AST, tree: ast.Module) -> bool:
         return False
     if any(_binds_name(stmt, fn.name) for stmt in _top_level_statements(tree.body)):
         return False
+    if any(_scope_defines_twice(body, fn.name) for body in _scope_bodies(tree)):
+        return False  # a later ``def`` of the name in one scope is a rebind
     for decorator in fn.decorator_list:
         if not isinstance(decorator, ast.Name):
             return False
@@ -654,6 +682,9 @@ def _name_bound_in(tree: ast.Module, name: str, except_import: ast.stmt | None) 
         if ((isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del)))
                 or (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name)
                 or (isinstance(n, ast.arg) and n.arg == name)
+                or (isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name == name)  # ``except E as name``, ``case name``, ``case [*name]``
+                or (isinstance(n, ast.MatchMapping) and n.rest == name)
+                or (isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names))  # a star import may bind anything
                 or (isinstance(n, (ast.Import, ast.ImportFrom)) and n is not except_import
                     and any((a.asname or a.name.split(".")[0]) == name for a in n.names))):
             return True
