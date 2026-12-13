@@ -130,7 +130,9 @@ def _refs_by_type(refs: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]
 # in a MATERIALIZED CTE, not per edge; each record is a LATERAL subquery that ``OFFSET 0`` keeps from being pulled up into the join, with the
 # collection taken from the edge's column (the partial indexes of the records collection are not implied, so the primary key serves it), ``ORDER BY``
 # the key ... ``LIMIT 1``. The by-key read sorts and cuts the person's edge ids first (a subquery that ``OFFSET 0`` keeps from being flattened), so the
-# limit stops the record reads: its cost is the person's edges, one id each, not the org's records or the person's records. ``test_person_any_order_plan`` reads the plan of every variant with no statistics, with other orgs' and with its own.
+# limit stops the record reads once $6 records PASS the filters. The bound is the person's edges (one id each, sorted), plus one record read per
+# edge until $6 pass: a person whose records mostly fail the filters (another connector, not yet indexed) costs one primary-key read per such
+# record (about 0.25 s and 360,000 buffers for 60,000 of them), because a filter on the record's document cannot be applied before it is read. ``test_person_any_order_plan`` reads the plan of every variant with no statistics, with other orgs' and with its own.
 _RECORD_FILTER = """r.doc->>'orgId' = $2 AND coalesce((r.doc->>'isDeleted')::boolean, false) = false
                   AND (r.doc->>'indexingStatus' = 'COMPLETED' OR coalesce((r.doc->>'hasIndexedCopy')::boolean, false))
                   AND r.doc->>'connectorId' = ANY($3::text[]) AND ($4::text[] IS NULL OR r.doc->>'recordType' = ANY($4::text[]))
