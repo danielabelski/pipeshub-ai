@@ -10,6 +10,7 @@ import { HiddenForNoPersonNote } from '../../../search-results/narrowing-notes';
 import { EMPTY_NARROWING, narrowResults, narrowingCount, type ResultNarrowing } from '../../../search-results/narrowing';
 import { PanelEmpty } from '../../../answer-panel/panel-empty';
 import { ReferenceCard } from './citation-card';
+import { DeletedSourcesLine } from './citation-unavailable';
 import { getCitationCountBySource } from './utils';
 import type { CitationMaps, CitationCallbacks, CitationData } from './types';
 
@@ -82,7 +83,12 @@ export function SourcesTab({ citationMaps, callbacks, flush = false }: SourcesTa
 
   // Sources the viewer cannot read are not listed, so "none" is about the list, not the answer's references.
   if (firstCitations.length === 0) {
-    return (
+    // Every source was deleted: say so, not that there are none.
+    return citationMaps.deletedSources ? (
+      <Flex style={{ padding: 'var(--space-4) 0' }}>
+        <DeletedSourcesLine count={citationMaps.deletedSources} />
+      </Flex>
+    ) : (
       <PanelEmpty icon="description" title={t('chat.answerPanel.sourcesEmptyTitle')} body={t('chat.answerPanel.sourcesEmptyBody')} />
     );
   }
@@ -142,6 +148,7 @@ export function SourcesTab({ citationMaps, callbacks, flush = false }: SourcesTa
           citationCount={countsBySource[citation.recordId] ?? 0}
         />
       ))}
+      <DeletedSourcesLine count={citationMaps.deletedSources} />
     </Flex>
   );
 }

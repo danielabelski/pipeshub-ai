@@ -11,6 +11,7 @@ import type { StreamingCitationData } from '../types';
 import { buildCitationMapsFromApi, buildCitationMapsFromStreaming } from '../utils';
 import { InlineCitationBadge } from '../inline-citation-badge';
 import { CitationsTab } from '../citations-tab';
+import { SourcesTab } from '../sources-tab';
 
 afterEach(() => cleanup());
 
@@ -27,7 +28,6 @@ Object.defineProperty(window, 'matchMedia', {
 });
 
 const LABEL = en.chat.citationUnavailable;
-const DELETED_LABEL = en.chat.citationDeleted;
 
 const readable = {
   citationId: 'c1',
@@ -100,7 +100,7 @@ describe('a citation the shared viewer cannot read', () => {
     expect(locales.length).toBeGreaterThan(1);
     for (const file of locales) {
       const locale = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) as { chat: Record<string, unknown> };
-      for (const key of ['citationUnavailable', 'citationDeleted']) {
+      for (const key of ['citationUnavailable', 'sourcesDeleted_other']) {
         const text = locale.chat[key];
         expect(typeof text === 'string' && text.length > 0, `${file} ${key}`).toBe(true);
       }
@@ -110,39 +110,42 @@ describe('a citation the shared viewer cannot read', () => {
 
 describe('a citation of a deleted record', () => {
   // What the conversation store keeps once the record is deleted: its place, no text.
-  const deleted = {
-    citationId: 'c9',
+  const deletedOf = (id: string, chunkIndex: number, recordId: string) => ({
+    citationId: id,
     citationData: {
-      _id: 'c9',
+      _id: id,
       content: '',
-      chunkIndex: 3,
+      chunkIndex,
       citationType: 'vectordb|document',
-      metadata: { recordId: 'r9', recordName: '', orgId: 'o1', mimeType: 'application/pdf', recordDeleted: true, previewRenderable: false, hideWeburl: true },
+      metadata: { recordId, recordName: '', orgId: 'o1', mimeType: 'application/pdf', recordDeleted: true, previewRenderable: false, hideWeburl: true },
     },
-  };
+  });
+  const deleted = deletedOf('c9', 3, 'r9');
 
-  it('keeps its number, shows as unavailable and is no source', () => {
+  it('keeps its number, is no source, and counts each deleted record once', () => {
     const maps = buildCitationMapsFromApi([readable, deleted] as unknown as CitationApiResponse[]);
     expect(maps.citationsOrder[3]).toBe('c9');
-    expect(maps.citations['c9']).toMatchObject({ chunkIndex: 3, unavailable: true, deleted: true, recordId: '', recordName: '', content: '' });
+    expect(maps.citations['c9']).toMatchObject({ chunkIndex: 3, unavailable: true, deleted: true, recordId: '', content: '' });
     expect(maps.sourcesOrder).toEqual(['r1']);
+    expect(maps.deletedSources).toBe(1);
+    const two = buildCitationMapsFromApi(
+      [readable, deleted, deletedOf('c10', 4, 'r9'), deletedOf('c11', 5, 'r8')] as unknown as CitationApiResponse[],
+    );
+    expect(two.deletedSources).toBe(2);
   });
 
-  it('says "source deleted" inline, not that the reader lacks access, with no link', () => {
+  it('shows nothing inline: no chip that links nowhere', () => {
     const maps = buildCitationMapsFromApi([deleted] as unknown as CitationApiResponse[]);
-    render(
+    const { container } = render(
       <Theme>
         <InlineCitationBadge chunkIndex={3} citation={maps.citations['c9']} />
       </Theme>,
     );
-    const badge = screen.getByTestId('citation-unavailable');
-    expect(badge.textContent).toContain(DELETED_LABEL);
-    expect(badge.textContent).not.toContain(LABEL);
-    expect(badge.textContent).toContain('3');
-    expect(badge.querySelector('a')).toBeNull();
+    expect(screen.queryByTestId('citation-unavailable')).toBeNull();
+    expect(container.textContent).toBe('');
   });
 
-  it('says "source deleted" in the Citations tab, beside a withheld one that keeps its own label', () => {
+  it('is left out of the Citations tab, which says how many sources were deleted below the list', () => {
     const maps = buildCitationMapsFromApi([readable, withheld, deleted] as unknown as CitationApiResponse[]);
     render(
       <Theme>
@@ -150,8 +153,40 @@ describe('a citation of a deleted record', () => {
       </Theme>,
     );
     const cards = screen.getAllByTestId('citation-unavailable-card').map((card) => card.textContent ?? '');
-    expect(cards).toHaveLength(2);
-    expect(cards.filter((text) => text.includes(DELETED_LABEL))).toHaveLength(1);
-    expect(cards.filter((text) => text.includes(LABEL))).toHaveLength(1);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toContain(LABEL);
+    expect(screen.getByTestId('sources-deleted').textContent).toBe('1 source was deleted');
+  });
+
+  it('the Sources tab lists what still exists, then one line for the deleted ones', () => {
+    const maps = buildCitationMapsFromApi(
+      [readable, deleted, deletedOf('c11', 5, 'r8')] as unknown as CitationApiResponse[],
+    );
+    render(
+      <Theme>
+        <SourcesTab citationMaps={maps} />
+      </Theme>,
+    );
+    expect(screen.getByTestId('sources-deleted').textContent).toBe('2 sources were deleted');
+    expect(screen.queryByTestId('citation-unavailable')).toBeNull();
+  });
+
+  it('when every source was deleted, both lists say so instead of their ordinary empty state', () => {
+    const maps = buildCitationMapsFromApi([deleted] as unknown as CitationApiResponse[]);
+    for (const tab of [<CitationsTab key="c" citationMaps={maps} />, <SourcesTab key="s" citationMaps={maps} />]) {
+      const { unmount } = render(<Theme>{tab}</Theme>);
+      expect(screen.getByTestId('sources-deleted').textContent).toBe('1 source was deleted');
+      expect(document.body.textContent).not.toMatch(/Nothing (cited|read) yet/);
+      unmount();
+    }
+  });
+
+  it('a list with nothing deleted has no such line', () => {
+    render(
+      <Theme>
+        <CitationsTab citationMaps={buildCitationMapsFromApi([readable] as unknown as CitationApiResponse[])} />
+      </Theme>,
+    );
+    expect(screen.queryByTestId('sources-deleted')).toBeNull();
   });
 });

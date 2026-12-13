@@ -106,12 +106,14 @@ export function buildCitationMapsFromApi(
   const sources: Record<string, string> = {};
   const sourcesOrder: string[] = [];
   const citationsOrder: Record<number, string> = {};
+  const deletedRecords = new Set<string>();
 
   for (const raw of rawCitations) {
     const citationId = raw.citationId;
     const data = raw.citationData;
-    // A citation of a deleted record shows as unavailable too (its text and name are gone), labelled as deleted.
+    // A citation of a deleted record keeps its number and shows nowhere; the lists count its record once.
     const deleted = data?.metadata?.recordDeleted === true;
+    if (deleted) deletedRecords.add(data.metadata?.recordId || citationId);
     if (data?.unavailable || deleted) {
       if (typeof data.chunkIndex === 'number') {
         citations[citationId] = unavailableCitation(citationId, data.chunkIndex, deleted);
@@ -158,7 +160,13 @@ export function buildCitationMapsFromApi(
     }
   }
 
-  return { citations, sources, sourcesOrder, citationsOrder };
+  return {
+    citations,
+    sources,
+    sourcesOrder,
+    citationsOrder,
+    ...(deletedRecords.size > 0 && { deletedSources: deletedRecords.size }),
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -55,9 +55,11 @@ export const CITATION_PILL_FRAME: React.CSSProperties = {
  * name and the marker's number, opening the citation's preview.
  */
 function InlineCitationBadgeImpl({ chunkIndex, occurrenceKey, citation, callbacks }: InlineCitationBadgeProps) {
+  // A deleted source shows nowhere in the answer: nothing to open, and the lists below count it.
+  if (citation?.deleted) return null;
   // A source the viewer of a shared conversation cannot read: only its number, nothing linked.
   if (citation?.unavailable) {
-    return <CitationUnavailableBadge chunkIndex={chunkIndex} deleted={citation.deleted === true} />;
+    return <CitationUnavailableBadge chunkIndex={chunkIndex} />;
   }
   // No citation data yet (early streaming): only the number, quiet, and nothing to open.
   if (!citation) {

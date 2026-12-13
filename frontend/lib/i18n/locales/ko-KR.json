@@ -480,7 +480,11 @@
     "clearFilters": "필터 지우기",
     "gridView": "그리드 보기",
     "listView": "목록 보기",
-    "closeSearch": "검색 닫기"
+    "closeSearch": "검색 닫기",
+    "sourceRemoved": {
+      "label": "출처 삭제됨",
+      "hint": "이 파일을 만든 출처가 삭제되어 내용이 제거되었습니다. 다시 만들려면 채팅을 다시 실행하세요."
+    }
   },
   "notifications": {
     "title": "알림",
@@ -630,6 +634,7 @@
     "deleteCollectionBody": "'{{name}}' 및 그 안의 모든 항목이 영구적으로 삭제됩니다. 이 컬렉션을 사용하는 모든 에이전트에서도 제거됩니다. 이 작업은 되돌릴 수 없습니다.",
     "deleteFolderBody": "'{{name}}' 및 그 안의 모든 항목이 이 컬렉션에서 삭제됩니다.",
     "deleteFileBody": "'{{name}}'이(가) 이 컬렉션에서 삭제됩니다.",
+    "deleteAnswersNote": "이 항목을 사용한 답변에서는 해당 부분이 제거됩니다.",
     "typedConfirmMismatch": "일치하지 않습니다. 표시된 그대로 입력하세요.",
     "deleteCollectionTitle": "컬렉션을 삭제할까요?",
     "deleteFolderTitle": "폴더를 삭제할까요?",
@@ -1181,7 +1186,7 @@
     "copiedAsText": "텍스트로 복사됨",
     "citations": "인용",
     "citationUnavailable": "이 출처에 액세스할 수 없습니다",
-    "citationDeleted": "삭제된 출처",
+    "sourcesDeleted_other": "출처 {{count}}개가 삭제되었습니다",
     "artifactUnavailable": "이 파일에 액세스할 수 없습니다",
     "showMoreCitations_one": "인용 {{count}}개 더 보기",
     "showMoreCitations_other": "인용 {{count}}개 더 보기",
@@ -2249,6 +2254,10 @@
       "retry": "다시 시도"
     },
     "responseTabs": "답변 보기",
+    "sourceRemoved": {
+      "part": "이 답변에 사용된 파일이 삭제되어 답변의 일부가 제거되었습니다.",
+      "whole": "이 답변에 사용된 파일이 삭제되어 답변이 제거되었습니다."
+    },
     "notFound": {
       "title": "지식 베이스에서 “{{subject}}”에 관한 내용을 찾지 못했습니다.",
       "nothing": "이 답변은 이 주제에 관한 문서를 바탕으로 하지 않았습니다.",

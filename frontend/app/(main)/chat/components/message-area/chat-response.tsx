@@ -33,6 +33,7 @@ import { VerificationPanel } from './run-gate-cards';
 import { FilesChanged } from './files-changed';
 import { RunSummary } from './run-summary';
 import { NotFoundNotice } from './not-found-notice';
+import { SourceRemovedNotice, sourceRemovedOf } from './source-removed-notice';
 import { CouldNotDoNotice } from './could-not-do-notice';
 import { cardWords, type CardWords } from './grounding-card';
 import { notFoundOf, withoutNotFoundLine } from '../../subject-not-found';
@@ -285,6 +286,8 @@ export interface ChatResponseProps {
   budgetScope?: BudgetScope;
   /** ANSWER-CONTRACT-FU-2: the saved message's not-found fact, read when its final part is a live one. */
   notFound?: unknown;
+  /** A deleted record's text left the saved answer: `SourceRemovedNotice` says what went. */
+  sourceRemoved?: unknown;
   /** R32REPO-FU-1: the saved message's "could not do" fact, read the same way. */
   limits?: unknown;
   /** The server's error code and details when this reply is a failed run. */
@@ -378,6 +381,7 @@ export const ChatResponse = React.memo(function ChatResponse({
   truncatedBy,
   budgetScope,
   notFound: savedNotFound,
+  sourceRemoved,
   limits: savedLimits,
   streamError,
   unavailableTools,
@@ -395,6 +399,8 @@ export const ChatResponse = React.memo(function ChatResponse({
   debugLog.tick('[chat] [ChatResponse]');
   const { t } = useTranslation();
   const blockedTools = isStreaming ? null : toolsBlockedDetails(streamError);
+  // A saved answer a deleted record's redaction reached; a live one never carries it.
+  const removedScope = isStreaming ? null : sourceRemovedOf(sourceRemoved);
   // The reply failed (the provider was rate limiting, overloaded, ...): its text says why, shown as an error so it
   // doesn't read like an answer. A run stopped on tools it could not use shows their card instead.
   const answerFailed = !isStreaming && !blockedTools && (failed || !!streamError);
@@ -464,7 +470,9 @@ export const ChatResponse = React.memo(function ChatResponse({
     if (convId) useChatStore.getState().invalidateConversation(convId);
   }, [answerSlotId]);
   // Nothing is sent while an answer is being written here, so the button says so.
-  const askAgainWaits = useChatStore((s) => Boolean(answerHidden && answerSlotId && s.slots[answerSlotId]?.isStreaming));
+  const askAgainWaits = useChatStore((s) =>
+    Boolean((answerHidden || removedScope === 'whole') && answerSlotId && s.slots[answerSlotId]?.isStreaming),
+  );
   // Asks the same question again as a new turn of this answer's chat, answered with today's access.
   const askAgain = useCallback(() => {
     const slot = answerSlotId ? useChatStore.getState().slots[answerSlotId] : null;
@@ -1052,7 +1060,10 @@ export const ChatResponse = React.memo(function ChatResponse({
 
   // Derive counts from citation maps
   const sourcesCount = effectiveCitationMaps.sourcesOrder.length;
-  const citationCount = Object.keys(effectiveCitationMaps.citationsOrder).length;
+  // A deleted source is counted under the lists, not as a citation.
+  const citationCount = Object.values(effectiveCitationMaps.citationsOrder).filter(
+    (id) => effectiveCitationMaps.citations[id]?.deleted !== true,
+  ).length;
   const connectors = useMemo(() => sourceConnectors(effectiveCitationMaps), [effectiveCitationMaps]);
   // The answer's way into the column, on its Sources tab, when the answer drew on something; an extension that sets
   // its own actions (even none) keeps them.
@@ -1458,6 +1469,8 @@ export const ChatResponse = React.memo(function ChatResponse({
               </Box>
             )}
 
+            {removedNotice}
+
             {notFound !== null && !questionPending && !blockedTools && (
               <Box mt={persistedAskUserQuestion || askQuestionMatchesRow ? '4' : undefined}>
                 <NotFoundNotice fact={notFound} />
@@ -1654,6 +1667,15 @@ export const ChatResponse = React.memo(function ChatResponse({
   // Ask again re-asks the owner's own question with what they can open now: only where it can run, and only for
   // an answer hidden from its asker; someone else's answer, or a check that could not run, has nothing to re-ask.
   const offersAskAgain = isChatOwner && !columnMode && answerHidden?.reason === 'no_longer_accessible';
+  // An answer its deleted files took whole asks again from what is still there, on the same terms.
+  const removedNotice =
+    removedScope === null ? null : (
+      <SourceRemovedNotice
+        scope={removedScope}
+        onAskAgain={isChatOwner && !columnMode && removedScope === 'whole' ? askAgain : undefined}
+        askAgainDisabled={askAgainWaits}
+      />
+    );
   const canEditQuestion =
     (ext.allowEditQuery ?? isChatOwner) &&
     isLastMessage &&
@@ -1942,7 +1964,9 @@ export const ChatResponse = React.memo(function ChatResponse({
 
       {/* The answer is withheld (see `answerHidden`): say why. Lost access offers to ask again with today's access; a
           check that could not run offers to try the check again, since asking again would meet the same failure. */}
-      {!unanswered && answerHidden && (
+      {/* A row whose whole answer came from deleted sources has nothing left to withhold: say the sources were deleted. */}
+      {!unanswered && answerHidden && removedNotice !== null && <Flex mt="3">{removedNotice}</Flex>}
+      {!unanswered && answerHidden && removedScope !== 'whole' && (
         <Flex
           data-testid="answer-hidden"
           // No tabs sit above the notice, so it needs its own gap from the question and its time.
@@ -1979,7 +2003,8 @@ export const ChatResponse = React.memo(function ChatResponse({
 
       {/* Message Actions (feedback, copy, regenerate, model info) */}
       {/* A stopped reply with no text has nothing to rate, copy or read aloud. */}
-      {!unanswered && !answerHidden && !columnMode && !ext.approvalCardAnswered && !ext.hideActions && activeTab === 'answer' && !(status === 'stopped' && !isStreaming && !visibleAnswer.trim()) && renderActions()}
+      {/* An answer its deleted files took whole has nothing to rate, copy or regenerate: the notice's Ask again is its action. */}
+      {!unanswered && !answerHidden && removedScope !== 'whole' && !columnMode && !ext.approvalCardAnswered && !ext.hideActions && activeTab === 'answer' && !(status === 'stopped' && !isStreaming && !visibleAnswer.trim()) && renderActions()}
 
       {previewDialog}
       <FolderDetailsSidebar

@@ -501,7 +501,11 @@
     "clearFilters": "Vymazat filtry",
     "gridView": "Zobrazení v mřížce",
     "listView": "Zobrazení v seznamu",
-    "closeSearch": "Zavřít hledání"
+    "closeSearch": "Zavřít hledání",
+    "sourceRemoved": {
+      "label": "Zdroj smazán",
+      "hint": "Obsah byl odstraněn, protože byl smazán zdroj, ze kterého vznikl. Spusťte chat znovu a vytvořte ho znovu."
+    }
   },
   "notifications": {
     "title": "Oznámení",
@@ -651,6 +655,7 @@
     "deleteCollectionBody": "'{{name}}' a vše v ní bude trvale smazáno. Bude také odebrána ze všech agentů, kteří ji používají. Tuto akci nelze vrátit zpět.",
     "deleteFolderBody": "'{{name}}' a vše v ní bude z této kolekce smazáno.",
     "deleteFileBody": "'{{name}}' bude z této kolekce smazán.",
+    "deleteAnswersNote": "Z odpovědí, které ho použily, budou tyto části odstraněny.",
     "typedConfirmMismatch": "Neshoduje se. Napište to přesně tak, jak je uvedeno.",
     "deleteCollectionTitle": "Smazat kolekci?",
     "deleteFolderTitle": "Smazat složku?",
@@ -1218,7 +1223,10 @@
     "copiedAsText": "Zkopírováno jako text",
     "citations": "Citace",
     "citationUnavailable": "Zdroj pro vás není dostupný",
-    "citationDeleted": "Zdroj byl smazán",
+    "sourcesDeleted_one": "Byl smazán {{count}} zdroj",
+    "sourcesDeleted_few": "Byly smazány {{count}} zdroje",
+    "sourcesDeleted_many": "Bylo smazáno {{count}} zdroje",
+    "sourcesDeleted_other": "Bylo smazáno {{count}} zdrojů",
     "artifactUnavailable": "Soubor pro vás není dostupný",
     "showMoreCitations_one": "Zobrazit {{count}} další citaci",
     "showMoreCitations_few": "Zobrazit {{count}} další citace",
@@ -2331,6 +2339,10 @@
       "sources_many": "Přečetl {{count}} zdroje."
     },
     "responseTabs": "Zobrazení odpovědi",
+    "sourceRemoved": {
+      "part": "Část této odpovědi byla odstraněna, protože byl smazán soubor, který použila.",
+      "whole": "Tato odpověď byla odstraněna, protože byly smazány soubory, které použila."
+    },
     "notFound": {
       "title": "Ve vašich znalostech jsem o „{{subject}}“ nic nenašel.",
       "nothing": "Tato odpověď nevychází z žádného vašeho dokumentu, který by se toho týkal.",

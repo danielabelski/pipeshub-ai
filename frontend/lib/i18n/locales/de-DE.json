@@ -464,7 +464,11 @@
     "clearFilters": "Filter zurücksetzen",
     "gridView": "Rasteransicht",
     "listView": "Listenansicht",
-    "closeSearch": "Suche schließen"
+    "closeSearch": "Suche schließen",
+    "sourceRemoved": {
+      "label": "Quelle gelöscht",
+      "hint": "Der Inhalt wurde entfernt, weil eine Quelle, aus der er stammt, gelöscht wurde. Führe den Chat erneut aus, um ihn neu zu erstellen."
+    }
   },
   "notifications": {
     "title": "Benachrichtigungen",
@@ -614,6 +618,7 @@
     "deleteCollectionBody": "'{{name}}' und alle Inhalte werden endgültig gelöscht. Sie wird auch aus allen Agenten entfernt, die sie verwenden. Dies kann nicht rückgängig gemacht werden.",
     "deleteFolderBody": "'{{name}}' und alle Inhalte werden aus dieser Sammlung gelöscht.",
     "deleteFileBody": "'{{name}}' wird aus dieser Sammlung gelöscht.",
+    "deleteAnswersNote": "Aus Antworten, die es verwendet haben, werden diese Teile entfernt.",
     "typedConfirmMismatch": "Stimmt nicht überein. Gib es genau wie angezeigt ein.",
     "deleteCollectionTitle": "Sammlung löschen?",
     "deleteFolderTitle": "Ordner löschen?",
@@ -1162,7 +1167,8 @@
     "copiedAsText": "Als Text kopiert",
     "citations": "Zitate",
     "citationUnavailable": "Quelle für Sie nicht verfügbar",
-    "citationDeleted": "Quelle gelöscht",
+    "sourcesDeleted_one": "{{count}} Quelle wurde gelöscht",
+    "sourcesDeleted_other": "{{count}} Quellen wurden gelöscht",
     "artifactUnavailable": "Datei für Sie nicht verfügbar",
     "showMoreCitations_one": "{{count}} weiteres Zitat anzeigen",
     "showMoreCitations_other": "{{count}} weitere Zitate anzeigen",
@@ -2239,6 +2245,10 @@
       "retry": "Erneut versuchen"
     },
     "responseTabs": "Ansichten der Antwort",
+    "sourceRemoved": {
+      "part": "Ein Teil dieser Antwort wurde entfernt, weil eine Datei gelöscht wurde, die sie verwendet hat.",
+      "whole": "Diese Antwort wurde entfernt, weil die Dateien gelöscht wurden, die sie verwendet hat."
+    },
     "notFound": {
       "title": "Ich konnte in Ihrem Wissen nichts zu „{{subject}}“ finden.",
       "nothing": "Diese Antwort stützt sich auf keines Ihrer Dokumente dazu.",

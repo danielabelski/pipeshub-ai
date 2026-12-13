@@ -83,6 +83,8 @@ export interface CitationMaps {
   sourcesOrder: string[];
   /** Keyed by chunkIndex (the `[N]` number) → citationId */
   citationsOrder: Record<number, string>;
+  /** How many records the answer cited were deleted since: listed nowhere, counted once each. */
+  deletedSources?: number;
 }
 
 /**

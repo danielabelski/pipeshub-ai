@@ -474,7 +474,11 @@
     "clearFilters": "Borrar filtros",
     "gridView": "Vista de cuadrícula",
     "listView": "Vista de lista",
-    "closeSearch": "Cerrar búsqueda"
+    "closeSearch": "Cerrar búsqueda",
+    "sourceRemoved": {
+      "label": "Fuente eliminada",
+      "hint": "Su contenido se eliminó porque se eliminó una fuente de la que procedía. Vuelve a ejecutar el chat para crearlo de nuevo."
+    }
   },
   "notifications": {
     "title": "Notificaciones",
@@ -624,6 +628,7 @@
     "deleteCollectionBody": "Se eliminará de forma permanente '{{name}}' y todo su contenido. También se quitará de los agentes que la usen. Esta acción no se puede deshacer.",
     "deleteFolderBody": "Se eliminará '{{name}}' y todo su contenido de esta colección.",
     "deleteFileBody": "Se eliminará '{{name}}' de esta colección.",
+    "deleteAnswersNote": "Las respuestas que lo usaban perderán esas partes.",
     "typedConfirmMismatch": "No coincide. Escríbelo exactamente como se muestra.",
     "deleteCollectionTitle": "¿Eliminar la colección?",
     "deleteFolderTitle": "¿Eliminar la carpeta?",
@@ -1180,7 +1185,9 @@
     "copiedAsText": "Copiado como texto",
     "citations": "Citas",
     "citationUnavailable": "Fuente no disponible para ti",
-    "citationDeleted": "Fuente eliminada",
+    "sourcesDeleted_one": "Se ha borrado {{count}} fuente",
+    "sourcesDeleted_many": "Se han borrado {{count}} fuentes",
+    "sourcesDeleted_other": "Se han borrado {{count}} fuentes",
     "artifactUnavailable": "Archivo no disponible para ti",
     "showMoreCitations_one": "Mostrar {{count}} cita más",
     "showMoreCitations_many": "Mostrar {{count}} de citas más",
@@ -2274,6 +2281,10 @@
       "sources_many": "Leyó {{count}} fuentes."
     },
     "responseTabs": "Vistas de la respuesta",
+    "sourceRemoved": {
+      "part": "Se ha eliminado parte de esta respuesta porque se ha borrado un archivo que utilizaba.",
+      "whole": "Se ha eliminado esta respuesta porque se han borrado los archivos que utilizaba."
+    },
     "notFound": {
       "title": "No encontré nada sobre «{{subject}}» en tu conocimiento.",
       "nothing": "Esta respuesta no se basa en ninguno de tus documentos sobre el tema.",

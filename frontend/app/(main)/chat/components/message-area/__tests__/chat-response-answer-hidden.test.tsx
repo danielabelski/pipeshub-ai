@@ -42,6 +42,67 @@ afterEach(() => {
   useChatStore.setState({ activeSlotId: null, slots: {} });
 });
 
+describe('ChatResponse answer whose sources were deleted', () => {
+  const WHOLE = 'This answer was removed because the files it used were deleted.';
+  const PART = 'Part of this answer was removed because a file it used was deleted.';
+  const noAccessWords = () => {
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/access|sharing|shared/i);
+  };
+
+  it('whole: one plain notice and Ask again, never the access notice, even when the row came back hidden', () => {
+    renderRow({ answer: '', answerHidden: { redacted: true, reason: 'no_longer_accessible' }, sourceRemoved: { scope: 'whole' } });
+    expect(screen.getAllByTestId('source-removed-notice')).toHaveLength(1);
+    expect(screen.getByTestId('source-removed-notice').textContent).toContain(WHOLE);
+    expect(screen.queryByTestId('answer-hidden')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeTruthy();
+    noAccessWords();
+  });
+
+  it('whole: Ask again sends the question again', () => {
+    useChatStore.setState({ activeSlotId: 'slot-1', slots: { 'slot-1': { isStreaming: false, convId: 'conv-1' } } as never });
+    renderRow({ answer: '', sourceRemoved: { scope: 'whole' } });
+    expect(screen.getAllByTestId('source-removed-notice')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(buildRequest).toHaveBeenCalled();
+    noAccessWords();
+  });
+
+  it('whole: someone the chat was shared with sees the notice without Ask again', () => {
+    useChatStore.setState({ activeSlotId: 'slot-1', slots: { 'slot-1': { isStreaming: false, isOwner: false, convId: 'conv-1' } } as never });
+    renderRow({ answer: '', sourceRemoved: { scope: 'whole' } });
+    expect(screen.getByTestId('source-removed-notice').textContent).toContain(WHOLE);
+    expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull();
+  });
+
+  it('part: one quiet line above the kept answer, no Ask again', () => {
+    renderRow({ answer: 'The board meets Monday.', sourceRemoved: { scope: 'part' } });
+    expect(screen.getAllByTestId('source-removed-notice')).toHaveLength(1);
+    expect(screen.getByTestId('source-removed-notice').textContent).toBe(PART);
+    expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull();
+    noAccessWords();
+  });
+
+  it('whole: no like, copy, regenerate or read-aloud for an answer that no longer exists; the notice is the action', () => {
+    renderRow({ answer: '', sourceRemoved: { scope: 'whole' } });
+    // The answer's own action row (rate, copy, regenerate, read aloud) is gone; Like is only ever in it.
+    expect(screen.queryByRole('button', { name: 'Like' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /regenerate/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ask again' }).className).toContain('touch-size');
+  });
+
+  it('part: the kept answer keeps its actions', () => {
+    renderRow({ answer: 'The board meets Monday.', sourceRemoved: { scope: 'part' } });
+    expect(screen.getByRole('button', { name: 'Like' })).toBeTruthy();
+  });
+
+  it('part, hidden for the rest: the part line, then the access notice about what is still there', () => {
+    renderRow({ answerHidden: { redacted: true, reason: 'no_longer_accessible' }, sourceRemoved: { scope: 'part' } });
+    expect(screen.getByTestId('source-removed-notice').textContent).toBe(PART);
+    expect(screen.getByTestId('answer-hidden').textContent).toContain('This answer is hidden because it used a source you no longer have access to');
+  });
+});
+
 describe('ChatResponse hidden answer', () => {
   it('shows the question and the lost-access notice instead of the answer actions', () => {
     renderRow({ answerHidden: { redacted: true, reason: 'no_longer_accessible' } });
