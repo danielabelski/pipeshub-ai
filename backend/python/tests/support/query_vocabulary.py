@@ -649,11 +649,14 @@ def _top_level_statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
 
 
 def _scope_bodies(tree: ast.Module) -> Iterator[list[ast.stmt]]:
-    """The body of the module and of every class (not of functions): the statements of one scope, compound statements flattened by the caller."""
+    """The body of the module, of every class and of every function: the statements of one scope, compound statements flattened by the caller."""
     yield tree.body
     for stmt in _top_level_statements(tree.body):
         if isinstance(stmt, ast.ClassDef):
             yield stmt.body
+    for node in ast.walk(tree):  # a function body is a scope too: a nested function redefined in it
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node.body
 
 
 def _scope_defines_twice(body: list[ast.stmt], name: str) -> bool:

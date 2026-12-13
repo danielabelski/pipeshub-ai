@@ -136,6 +136,7 @@ GROWING = {
     "an_unpacked_class_with_both_readings_fitting": 'class C:\n    def f(self, label, extra=None):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, user_id):\n    obj.f("Record")\n    _skip, klass = None, C\n    return klass.f("Record", user_id)\n',
     "a_matched_class_with_both_readings_fitting": 'class C:\n    def f(self, label, extra=None):\n        return f"MATCH (n:{label}) RETURN n"\n\ndef g(obj, user_id):\n    obj.f("Record")\n    match C:\n        case klass:\n            return klass.f("Record", user_id)\n',
     "a_def_under_a_match_case": 'def f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\n_orig = f\nmatch 1:\n    case 1:\n        def f(label, ctx=None):\n            return _orig(label)\n\ndef g(user_id):\n    f("Record")\n    return f(user_id, ctx=1)\n',
+    "a_later_def_in_a_function_body": 'def outer(user_id):\n    def f(label):\n        return f"MATCH (n:{label}) RETURN n"\n    _orig = f\n    def f(label, ctx=None):\n        return _orig(label)\n    f("Record")\n    return f(user_id, ctx=1)\n',
     "a_caller_passes_a_value": 'def f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(user_id):\n    return f(user_id)\n',
     "one_caller_in_two_is_a_value": 'def f(label):\n    return f"MATCH (n:{label}) RETURN n"\n\ndef g(x):\n    f("Record")\n    return f(x)\n',
     "match_capture": 'def f(depth, extra):\n    depth = clamp_hops(depth)\n    match extra:\n        case depth:\n            pass\n    return f"MATCH (a)-[*1..{depth}]->(b) RETURN b"\n',
