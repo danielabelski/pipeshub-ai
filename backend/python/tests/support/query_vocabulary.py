@@ -592,10 +592,8 @@ def _class_pairs(scope: ast.AST) -> list[tuple[str, ast.AST]]:
             for v in node.iter.elts:
                 bind(node.target, v)
         elif isinstance(node, ast.Match):
-            for case in node.cases:
-                for sub in ast.walk(case.pattern):
-                    if isinstance(sub, ast.MatchAs) and sub.name:
-                        pairs.append((sub.name, node.subject))
+            pairs.extend((sub.name, node.subject) for case in node.cases for sub in ast.walk(case.pattern)
+                         if isinstance(sub, ast.MatchAs) and sub.name)
     return pairs
 
 
