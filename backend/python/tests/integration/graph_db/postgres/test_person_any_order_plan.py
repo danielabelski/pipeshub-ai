@@ -83,6 +83,23 @@ async def _has_statistics(leaves: list[str]) -> bool:
         await admin.close()
 
 
+async def _row_counts(leaves: list[str]) -> list[tuple[str, int, int, int]]:
+    """``(relation, reltuples, relpages, relallvisible)`` of the leaves and their indexes, as the planner reads them."""
+    regs = ", ".join(f"'{leaf}'::regclass" for leaf in leaves)
+    admin = await asyncpg.connect(os.environ["PG_ADMIN_URL"])
+    try:
+        rows = await admin.fetch(f"""SELECT c.oid::regclass::text AS rel, c.reltuples::int AS t, c.relpages AS p, c.relallvisible AS v FROM pg_class c
+            WHERE c.oid IN ({regs}) OR c.oid IN (SELECT indexrelid FROM pg_index WHERE indrelid IN ({regs}))""")
+        return [(r["rel"], r["t"], r["p"], r["v"]) for r in rows]
+    finally:
+        await admin.close()
+
+
+async def _restore_row_counts(counts: list[tuple[str, int, int, int]]) -> None:
+    await _admin("; ".join(f"UPDATE pg_class SET reltuples = {t}, relpages = {p}, relallvisible = {v} WHERE oid = '{rel}'::regclass"
+                           for rel, t, p, v in counts))
+
+
 async def _leaves(org: str) -> list[str]:
     """The partitions that hold ``org``'s rows (nodes and edges)."""
     admin = await asyncpg.connect(os.environ["PG_ADMIN_URL"])
@@ -104,11 +121,14 @@ async def test_the_read_is_bounded_by_the_persons_edges_not_the_orgs_records(
     org = uuid.uuid4().hex[:24]
     others = [uuid.uuid4().hex[:24] for _ in range(96)]
     leaves: list[str] = []
+    counts: list[tuple[str, int, int, int]] = []
+    had_statistics = True
     try:
         await _load(pg_db, org, 1, 1)          # a first row, to know which partitions this org lives in
         leaves = await _leaves(org)
         assert len(leaves) == 2, leaves        # one partition of the nodes and one of the edges: the statistics touched are those two
         had_statistics = await _has_statistics(leaves)
+        counts = await _row_counts(leaves)       # as found, before this test's rows (the first one aside)
         if state == "other orgs":
             for other in others:               # every partition holds a few rows of another org when it is analysed
                 await _load(pg_db, other, 5, 2)
@@ -147,3 +167,4 @@ async def test_the_read_is_bounded_by_the_persons_edges_not_the_orgs_records(
                 await _admin("; ".join(f"ANALYZE {leaf}" for leaf in leaves))
             else:
                 await _admin("DELETE FROM pg_statistic WHERE starelid IN (" + ", ".join(f"'{leaf}'::regclass" for leaf in leaves) + ")")
+                await _restore_row_counts(counts)      # the row counts too: an ANALYZE or autovacuum of this test's rows wrote them
