@@ -561,24 +561,63 @@ def _is_class_expr(node: ast.AST | None) -> bool:
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type"
 
 
+def _class_pairs(scope: ast.AST) -> list[tuple[str, ast.AST]]:
+    """(name, the expression the name holds a class from) for every binding in ``scope`` the scan can read: an assignment, an annotated assignment,
+    a tuple unpacking (element by element), a walrus, a loop over a literal, a ``match`` capture of a subject."""
+    pairs: list[tuple[str, ast.AST]] = []
+
+    def bind(target: ast.AST, value: ast.AST | None) -> None:
+        if value is None:
+            return
+        if isinstance(target, ast.Name):
+            pairs.append((target.id, value))
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts):
+                for t, v in zip(target.elts, value.elts, strict=True):
+                    bind(t, v)
+            else:  # an unpacking the scan cannot pair up: each name may hold any element
+                for t in target.elts:
+                    for v in (value.elts if isinstance(value, (ast.Tuple, ast.List)) else [value]):
+                        bind(t, v)
+
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                bind(t, node.value)
+        elif isinstance(node, ast.AnnAssign):
+            bind(node.target, node.value)
+        elif isinstance(node, ast.NamedExpr):
+            bind(node.target, node.value)
+        elif isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.iter, (ast.Tuple, ast.List, ast.Set)):
+            for v in node.iter.elts:
+                bind(node.target, v)
+        elif isinstance(node, ast.Match):
+            for case in node.cases:
+                for sub in ast.walk(case.pattern):
+                    if isinstance(sub, ast.MatchAs) and sub.name:
+                        pairs.append((sub.name, node.subject))
+    return pairs
+
+
 @cache
 def _class_aliases(scope: ast.AST) -> frozenset[str]:
-    """The names ``scope`` assigns a class (``klass = C``) or another such name (``other = klass``), found once per function or module."""
-    pairs = [(t.id, node.value) for node in ast.walk(scope) if isinstance(node, ast.Assign) for t in node.targets if isinstance(t, ast.Name)]
-    pairs += [(node.target.id, node.value) for node in ast.walk(scope)
-              if isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name)]
+    """The names ``scope`` binds a class, or another such name, found once per function or module."""
+    pairs = _class_pairs(scope)
     known: set[str] = set()
     changed = True
     while changed:
         changed = False
         for name, value in pairs:
-            if name not in known and (_is_class_expr(value) or (isinstance(value, ast.Name) and value.id in known)):
+            if name not in known and (_is_class_expr(value) or (isinstance(value, ast.Name) and value.id in known)
+                                      or (isinstance(value, ast.NamedExpr) and _is_class_expr(value.value))):
                 known.add(name)
                 changed = True
     return frozenset(known)
 
 
 def _names_a_class(receiver: ast.AST | None, caller: ast.AST | None, path: Path) -> bool:
+    if isinstance(receiver, ast.NamedExpr):  # ``(klass := C).f(...)``: the value is the receiver
+        return _names_a_class(receiver.value, caller, path)
     if _is_class_expr(receiver):
         return True
     if not isinstance(receiver, ast.Name):
@@ -601,11 +640,14 @@ def _top_level_statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
         yield stmt
         if isinstance(stmt, ast.ClassDef):
             yield from _top_level_statements(stmt.body)
-        elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)):
+        elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.TryStar, ast.With, ast.AsyncWith)):
             for field in ("body", "orelse", "finalbody"):
                 yield from _top_level_statements(getattr(stmt, field, []) or [])
             for handler in getattr(stmt, "handlers", []) or []:
                 yield from _top_level_statements(handler.body)
+        elif isinstance(stmt, ast.Match):
+            for case in stmt.cases:
+                yield from _top_level_statements(case.body)
 
 
 def _scope_bodies(tree: ast.Module) -> Iterator[list[ast.stmt]]:
@@ -623,11 +665,14 @@ def _scope_defines_twice(body: list[ast.stmt], name: str) -> bool:
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 n += stmt.name == name
-            elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)):
+            elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.TryStar, ast.With, ast.AsyncWith)):
                 for field in ("body", "orelse", "finalbody"):
                     n += count(getattr(stmt, field, []) or [])
                 for handler in getattr(stmt, "handlers", []) or []:
                     n += count(handler.body)
+            elif isinstance(stmt, ast.Match):
+                for case in stmt.cases:
+                    n += count(case.body)
         return n
     return count(body) > 1
 
